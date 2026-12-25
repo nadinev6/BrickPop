@@ -1,0 +1,6 @@
+{
+  "name": "BrickTree Studio — 3D Christmas Tree Builder",
+  "description": "Interactive 3D virtual LEGO-style Christmas tree builder with 94 authentic interlocking pieces, 3 numbered bags, 12 guided instruction steps, and studio PBR rendering.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
