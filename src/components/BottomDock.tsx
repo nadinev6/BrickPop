@@ -51,6 +51,14 @@ export const BottomDock: React.FC<BottomDockProps> = ({
   const bagPieceKinds = kit.pieceOrderByBag[activeBagId];
   const isBagOpen = openedBags[activeBagId];
 
+  const dockRef = React.useRef<HTMLDivElement | null>(null);
+  const hoveredTileRef = React.useRef<{ kind: PieceKind; el: HTMLButtonElement } | null>(null);
+  const [hoveredActivePreview, setHoveredActivePreview] = React.useState<{
+    kind: PieceKind;
+    cardCenterX: number;
+    arrowOffset: number;
+  } | null>(null);
+
   const bagRemaining = React.useMemo(() => {
     const sums: Record<BagId, number> = { 1: 0, 2: 0, 3: 0 };
     ([1, 2, 3] as BagId[]).forEach((bagId) => {
@@ -60,6 +68,78 @@ export const BottomDock: React.FC<BottomDockProps> = ({
     });
     return sums;
   }, [kit, remainingCounts]);
+
+  const activeRemaining = activePieceKind ? (remainingCounts[activePieceKind] ?? 0) : 0;
+
+  const computeAndShowPreview = React.useCallback(
+    (kind: PieceKind, tileEl: HTMLElement) => {
+      const dockEl = dockRef.current;
+      if (!dockEl) return;
+
+      const dockRect = dockEl.getBoundingClientRect();
+      const tileRect = tileEl.getBoundingClientRect();
+      const cardHalfWidth = 106; // 212px card width / 2
+      const edgePadding = 8;
+
+      const rawCenterX = tileRect.left + tileRect.width / 2 - dockRect.left;
+      const minCenter = Math.min(dockRect.width / 2, cardHalfWidth + edgePadding);
+      const maxCenter = Math.max(dockRect.width / 2, dockRect.width - cardHalfWidth - edgePadding);
+      const cardCenterX = Math.max(minCenter, Math.min(maxCenter, rawCenterX));
+      const arrowOffset = Math.max(
+        -cardHalfWidth + 18,
+        Math.min(cardHalfWidth - 18, rawCenterX - cardCenterX),
+      );
+
+      setHoveredActivePreview({ kind, cardCenterX, arrowOffset });
+    },
+    [],
+  );
+
+  // Sync or dismiss magnified preview when tray state, active piece, or stock changes
+  React.useEffect(() => {
+    if (
+      collapsed ||
+      !isBagOpen ||
+      toolMode !== 'place' ||
+      !activePieceKind ||
+      activeRemaining <= 0
+    ) {
+      setHoveredActivePreview(null);
+      return;
+    }
+
+    const hovered = hoveredTileRef.current;
+    if (hovered && hovered.kind === activePieceKind && hovered.el.isConnected) {
+      computeAndShowPreview(activePieceKind, hovered.el);
+    } else {
+      setHoveredActivePreview((prev) => (prev && prev.kind === activePieceKind ? prev : null));
+    }
+  }, [
+    collapsed,
+    isBagOpen,
+    toolMode,
+    activePieceKind,
+    activeRemaining,
+    activeBagId,
+    kit.id,
+    computeAndShowPreview,
+  ]);
+
+  // Clear stale hovered tile reference on kit or bag switch
+  React.useEffect(() => {
+    hoveredTileRef.current = null;
+    setHoveredActivePreview(null);
+  }, [kit.id, activeBagId]);
+
+  const previewDef =
+    hoveredActivePreview &&
+    !collapsed &&
+    isBagOpen &&
+    toolMode === 'place' &&
+    activePieceKind === hoveredActivePreview.kind &&
+    activeRemaining > 0
+      ? getPieceDefinition(hoveredActivePreview.kind)
+      : null;
 
   return (
     <div
@@ -87,7 +167,53 @@ export const BottomDock: React.FC<BottomDockProps> = ({
       </button>
 
       {/* Main Translucent Charcoal Brick Dock Surface */}
-      <div className="pointer-events-auto relative w-full charcoal-brick-glass">
+      <div ref={dockRef} className="pointer-events-auto relative w-full charcoal-brick-glass">
+        {/* Floating Magnified Preview Card for Hovered Active Part */}
+        {previewDef && hoveredActivePreview && (
+          <div
+            id="active-part-hover-preview"
+            role="tooltip"
+            className="pointer-events-none absolute bottom-full mb-7 z-30 -translate-x-1/2"
+            style={{ left: `${hoveredActivePreview.cardCenterX}px` }}
+          >
+            <div className="active-part-preview-enter relative w-[212px] charcoal-brick">
+              <CharcoalStudRow count={4} align="center" />
+
+              <div className="p-2.5 pt-2">
+                {/* Enlarged Crisp Vector Brick Stage */}
+                <div className="charcoal-well flex items-center justify-center py-3 px-2 mb-2.5">
+                  <BrickThumbnail kind={previewDef.kind} size={96} />
+                </div>
+
+                {/* Full Piece Name, Dimensions, and Remaining Count */}
+                <div className="text-center space-y-1 px-0.5">
+                  <div className="font-display text-[13px] font-semibold leading-snug text-white">
+                    {previewDef.name}
+                  </div>
+                  <div className="font-mono-nums text-[11px] text-[#a1a1aa]">
+                    {previewDef.width}×{previewDef.depth}{' '}
+                    {previewDef.width * previewDef.depth === 1 ? 'stud' : 'studs'} ·{' '}
+                    {previewDef.heightPlates}{' '}
+                    {previewDef.heightPlates === 1 ? 'plate' : 'plates'}
+                  </div>
+                  <div className="font-mono-nums text-[11px] font-medium text-amber-300">
+                    {activeRemaining} / {previewDef.totalCount} left
+                  </div>
+                </div>
+              </div>
+
+              {/* Downward Pointer Caret Aligned to Active Tile */}
+              <div
+                aria-hidden="true"
+                className="absolute top-full -mt-[4px] left-1/2 w-2.5 h-2.5 bg-[#17181c] border-r border-b border-[#0c0d10]"
+                style={{
+                  transform: `translateX(calc(-50% + ${hoveredActivePreview.arrowOffset}px)) rotate(45deg)`,
+                }}
+              />
+            </div>
+          </div>
+        )}
+
         {/* Decorative top charcoal studs flanking the handle */}
         <div className="hidden sm:flex items-end justify-between px-6 pointer-events-none">
           <CharcoalStudRow count={8} />
@@ -194,19 +320,44 @@ export const BottomDock: React.FC<BottomDockProps> = ({
               </button>
             </div>
           ) : (
-            <div className="charcoal-well-glass flex items-center gap-2 overflow-x-auto tray-scroll p-2">
+            <div
+              onScroll={() => setHoveredActivePreview(null)}
+              className="charcoal-well-glass flex items-center gap-2 overflow-x-auto tray-scroll p-2"
+            >
               {bagPieceKinds.map((kind) => {
                 const def = getPieceDefinition(kind);
                 const left = remainingCounts[kind] ?? 0;
                 const isSelected = toolMode === 'place' && activePieceKind === kind;
                 const depleted = left <= 0;
+                const isPreviewOpen = isSelected && hoveredActivePreview?.kind === kind;
 
                 return (
                   <button
                     key={kind}
                     type="button"
                     disabled={depleted}
+                    aria-describedby={isPreviewOpen ? 'active-part-hover-preview' : undefined}
                     onClick={() => onSelectPiece(kind)}
+                    onMouseEnter={(e) => {
+                      hoveredTileRef.current = { kind, el: e.currentTarget };
+                      if (isSelected && !depleted) {
+                        computeAndShowPreview(kind, e.currentTarget);
+                      }
+                    }}
+                    onMouseLeave={() => {
+                      if (hoveredTileRef.current?.kind === kind) {
+                        hoveredTileRef.current = null;
+                      }
+                      setHoveredActivePreview((prev) => (prev?.kind === kind ? null : prev));
+                    }}
+                    onFocus={(e) => {
+                      if (isSelected && !depleted) {
+                        computeAndShowPreview(kind, e.currentTarget);
+                      }
+                    }}
+                    onBlur={() => {
+                      setHoveredActivePreview((prev) => (prev?.kind === kind ? null : prev));
+                    }}
                     className={`flex items-center gap-2.5 px-2.5 py-1.5 rounded-[5px] border text-left transition-all shrink-0 cursor-pointer ${
                       depleted
                         ? 'bg-[#101114]/70 border-[#1f2026] opacity-40 cursor-not-allowed'
@@ -244,3 +395,4 @@ export const BottomDock: React.FC<BottomDockProps> = ({
     </div>
   );
 };
+

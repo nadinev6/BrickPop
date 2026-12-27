@@ -49,6 +49,13 @@ import {
   validateKitCode,
 } from './utils/kitUnlock';
 import {
+  createInitialSession,
+  KitSessionState,
+  loadBuildProgress,
+  sanitizeSessionForKit,
+  saveBuildProgress,
+} from './utils/buildProgress';
+import {
   FinalTreeIllustration,
   GingerbreadHouseIllustration,
   SakuraTreeIllustration,
@@ -57,42 +64,24 @@ import {
   WinterCottageIllustration,
 } from './components/BrickThumbnail';
 
-interface KitSessionState {
-  placedBricks: PlacedBrick[];
-  activeBagId: BagId;
-  openedBags: Record<BagId, boolean>;
-  activePieceKind: PieceKind | null;
-  currentStepIndex: number;
-}
-
-function createInitialSession(kitId: KitId): KitSessionState {
-  return {
-    placedBricks: [],
-    activeBagId: 1,
-    openedBags: { 1: true, 2: false, 3: false },
-    activePieceKind: KIT_META[kitId].initialPiece,
-    currentStepIndex: 0,
-  };
-}
-
 export default function App() {
   const canvasMountRef = React.useRef<HTMLDivElement | null>(null);
   const sceneManagerRef = React.useRef<LegoSceneManager | null>(null);
   const kitMenuRef = React.useRef<HTMLDivElement | null>(null);
+  const initialProgressRef = React.useRef<ReturnType<typeof loadBuildProgress> | null>(null);
+  if (initialProgressRef.current === null) {
+    initialProgressRef.current = loadBuildProgress();
+  }
+  const initialProgress = initialProgressRef.current;
 
-  const [activeKitId, setActiveKitId] = React.useState<KitId>('classic');
+  const [activeKitId, setActiveKitId] = React.useState<KitId>(initialProgress.activeKitId);
   const [loadedKits, setLoadedKits] = React.useState<Partial<Record<KitId, KitDefinition>>>({});
   const [loadingKitId, setLoadingKitId] = React.useState<KitId | null>(null);
   const [kitMenuOpen, setKitMenuOpen] = React.useState(false);
 
-  const [sessions, setSessions] = React.useState<Record<KitId, KitSessionState>>({
-    classic: createInitialSession('classic'),
-    sakura: createInitialSession('sakura'),
-    gingerbread: createInitialSession('gingerbread'),
-    super_evergreen: createInitialSession('super_evergreen'),
-    super_sakura: createInitialSession('super_sakura'),
-    winter_cottage: createInitialSession('winter_cottage'),
-  });
+  const [sessions, setSessions] = React.useState<Record<KitId, KitSessionState>>(
+    initialProgress.sessions
+  );
 
   const activeKitSummary = KIT_META[activeKitId];
   const activeKit = loadedKits[activeKitId] ?? null;
@@ -120,7 +109,7 @@ export default function App() {
 
   const [activeRotation, setActiveRotation] = React.useState<0 | 1 | 2 | 3>(0);
   const [toolMode, setToolMode] = React.useState<ToolMode>('place');
-  const [buildMode, setBuildMode] = React.useState<BuildMode>('guided');
+  const [buildMode, setBuildMode] = React.useState<BuildMode>(initialProgress.buildMode);
 
   const [manualOpen, setManualOpen] = React.useState(true);
   const [dockCollapsed, setDockCollapsed] = React.useState(false);
@@ -138,8 +127,19 @@ export default function App() {
   const [snapshotModalOpen, setSnapshotModalOpen] = React.useState(false);
   const [exportModalOpen, setExportModalOpen] = React.useState(false);
   const [snapshotDataUrl, setSnapshotDataUrl] = React.useState<string | null>(null);
-  const [builderName, setBuilderName] = React.useState('');
+  const [builderName, setBuilderName] = React.useState(initialProgress.builderName);
   const [cardCaption, setCardCaption] = React.useState('');
+
+  // Auto-save build progress to localStorage whenever pieces, active kit, mode, or name change
+  React.useEffect(() => {
+    saveBuildProgress({
+      version: 1,
+      activeKitId,
+      buildMode,
+      builderName,
+      sessions,
+    });
+  }, [activeKitId, buildMode, builderName, sessions]);
 
   const isActiveKitLocked = !unlockedKits.includes(activeKitId);
   const effectivePreviewFinal = isActiveKitLocked || previewingFinal;
@@ -167,6 +167,10 @@ export default function App() {
     const cached = getCachedKitDefinition(kitId);
     if (cached) {
       setLoadedKits((prev) => (prev[kitId] ? prev : { ...prev, [kitId]: cached }));
+      setSessions((prev) => {
+        const sanitized = sanitizeSessionForKit(prev[kitId], cached);
+        return sanitized === prev[kitId] ? prev : { ...prev, [kitId]: sanitized };
+      });
       sceneManagerRef.current?.retainKitGeometries(getLoadedKitPieces(cached));
       setLoadingKitId((cur) => (cur === kitId ? null : cur));
       return cached;
@@ -176,6 +180,10 @@ export default function App() {
     try {
       const kitDef = await loadKitDefinition(kitId);
       setLoadedKits((prev) => ({ ...prev, [kitId]: kitDef }));
+      setSessions((prev) => {
+        const sanitized = sanitizeSessionForKit(prev[kitId], kitDef);
+        return sanitized === prev[kitId] ? prev : { ...prev, [kitId]: sanitized };
+      });
       sceneManagerRef.current?.retainKitGeometries(getLoadedKitPieces(kitDef));
       return kitDef;
     } finally {
@@ -213,9 +221,10 @@ export default function App() {
     [requestLoadKit]
   );
 
-  // Boot: resolve optional ?unlock=CODE before fetching only the single requested kit
+  // Boot: resolve optional ?unlock=CODE before fetching only the single requested/resumed kit
   React.useEffect(() => {
     let cancelled = false;
+    const bootKitId = initialProgressRef.current?.activeKitId ?? 'classic';
     const boot = async () => {
       const url = new URL(window.location.href);
       const unlockCode = url.searchParams.get('unlock');
@@ -227,12 +236,14 @@ export default function App() {
 
         const res = await handleUnlockWithCode(unlockCode);
         if (!cancelled && !res.valid) {
-          void requestLoadKit('classic');
+          sceneManagerRef.current?.resetView(bootKitId);
+          void requestLoadKit(bootKitId);
         }
         return;
       }
       if (!cancelled) {
-        void requestLoadKit('classic');
+        sceneManagerRef.current?.resetView(bootKitId);
+        void requestLoadKit(bootKitId);
       }
     };
     void boot();
@@ -1045,6 +1056,7 @@ export default function App() {
 
       {/* Subtle Placement Coordinate Helper above Bottom Dock when actively hovering */}
       {!isActiveKitLocked &&
+        activeKit &&
         !previewingFinal &&
         !isCelebrating &&
         hoverInfo &&
