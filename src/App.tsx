@@ -24,6 +24,7 @@ import {
   KIT_META,
   KIT_ORDER,
   loadKitDefinition,
+  PIECE_CATALOG,
 } from './kit/inventory';
 import {
   BagId,
@@ -209,6 +210,7 @@ export default function App() {
 
       setActiveKitId(kitId);
       setPreviewingFinal(false);
+      setHoverInfo(null);
       setToolMode('place');
       setActiveRotation(0);
       setKitMenuOpen(false);
@@ -416,7 +418,7 @@ export default function App() {
       if (isPreview) return;
       updateActiveSession(kitId, (prev) => {
         const target = prev.placedBricks.find((b) => b.instanceId === instanceId);
-        if (!target) return prev;
+        if (!target || !PIECE_CATALOG[target.kind]) return prev;
         brickAudio.playRemove();
         const bagId = getPieceDefinition(target.kind).bagId;
         return {
@@ -454,6 +456,14 @@ export default function App() {
   React.useEffect(() => {
     const manager = sceneManagerRef.current;
     if (!manager) return;
+    const safeActivePieceKind =
+      activeKit &&
+      !effectivePreviewFinal &&
+      activePieceKind &&
+      PIECE_CATALOG[activePieceKind]
+        ? activePieceKind
+        : null;
+
     manager.syncState({
       activeKitId,
       isDisplayMode: effectivePreviewFinal,
@@ -462,14 +472,14 @@ export default function App() {
           ? activeKit.finalBricks
           : placedBricks
         : [],
-      activePieceKind: effectivePreviewFinal ? null : activePieceKind,
+      activePieceKind: safeActivePieceKind,
       activeRotation,
-      toolMode: effectivePreviewFinal ? 'place' : toolMode,
+      toolMode: effectivePreviewFinal || !activeKit ? 'place' : toolMode,
       buildMode,
       currentStepTargets: activeKit
         ? activeKit.steps[currentStepIndex].targets
         : [],
-      showGhostGuide: effectivePreviewFinal ? false : showGhostGuide,
+      showGhostGuide: !activeKit || effectivePreviewFinal ? false : showGhostGuide,
       xrayMode,
       isCelebrating,
       particleColorHex: activeKitSummary.particleColorHex,
@@ -531,6 +541,7 @@ export default function App() {
     setActiveKitId(kitId);
     setKitMenuOpen(false);
     setPreviewingFinal(false);
+    setHoverInfo(null);
     setToolMode('place');
     setActiveRotation(0);
     brickAudio.playRotate();
@@ -580,6 +591,7 @@ export default function App() {
   };
 
   const handlePickPiece = (kind: PieceKind) => {
+    if (!PIECE_CATALOG[kind]) return;
     setPreviewingFinal(false);
     const bagId = getPieceDefinition(kind).bagId;
     setToolMode('place');
@@ -597,6 +609,7 @@ export default function App() {
     updateActiveSession(activeKitId, (prev) => {
       if (prev.placedBricks.length === 0) return prev;
       const last = prev.placedBricks[prev.placedBricks.length - 1];
+      if (!PIECE_CATALOG[last.kind]) return prev;
       brickAudio.playRemove();
       const bagId = getPieceDefinition(last.kind).bagId;
       return {
@@ -1061,6 +1074,7 @@ export default function App() {
         !isCelebrating &&
         hoverInfo &&
         activePieceKind &&
+        PIECE_CATALOG[activePieceKind] &&
         toolMode === 'place' &&
         !dockCollapsed && (
           <div className="pointer-events-none fixed bottom-[144px] left-1/2 -translate-x-1/2 z-10 hidden sm:flex items-center gap-2 px-3 py-1 charcoal-brick-glass text-[11px] text-[#e4e4e7]">

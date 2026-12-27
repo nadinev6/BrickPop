@@ -6,7 +6,7 @@ import {
   computeSnappedGridFromHit,
   gridToWorldCenter,
 } from '../kit/gridLogic';
-import { getPieceDefinition, PLATE_HEIGHT } from '../kit/inventory';
+import { getPieceDefinition, PIECE_CATALOG, PLATE_HEIGHT } from '../kit/inventory';
 import {
   BuildMode,
   HoverPlacementState,
@@ -529,7 +529,12 @@ export class LegoSceneManager {
     }
 
     // Left-click in place mode -> snap brick
-    if (this.pointerDownButton === 0 && this.state.toolMode === 'place' && this.state.activePieceKind) {
+    if (
+      this.pointerDownButton === 0 &&
+      this.state.toolMode === 'place' &&
+      this.state.activePieceKind &&
+      PIECE_CATALOG[this.state.activePieceKind]
+    ) {
       this.evaluateHover();
       if (this.lastHoverState && this.lastHoverState.valid) {
         this.callbacks.onPlaceBrick(
@@ -586,8 +591,12 @@ export class LegoSceneManager {
     this.setHoveredRemove(null);
 
     const kind = this.state.activePieceKind;
-    if (!kind) {
+    if (!kind || !PIECE_CATALOG[kind]) {
       this.clearPreview();
+      if (this.lastHoverState !== null) {
+        this.lastHoverState = null;
+        this.callbacks.onHoverStateChange?.(null);
+      }
       this.renderer.domElement.style.cursor = 'grab';
       return;
     }
